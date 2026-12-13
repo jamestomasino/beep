@@ -64,6 +64,18 @@ package body Beep.Core.Mapping is
       return Motif = Run or else Motif = Cluster or else Motif = Stutter;
    end Is_Sequenced_Motif;
 
+   --  Base note lengths (ms), before the density scale is applied in
+   --  Map_Activity (Dur_Scale ~= 0.8 at normal density) and the 160 ms cap in
+   --  Shared.Effective_Duration_Ms.
+   --
+   --  The palette is deliberately tiered so that, at the ~60 ms event cadence
+   --  the sampler loop enforces, consecutive notes overlap and layer:
+   --    * short accents (tick/zap/tsk) stay crisp for attack and contrast,
+   --    * a mid body (chirp/bip/bloop/cluster/run/stutter) lands ~70-100 ms,
+   --    * a long tier (whirr/warble/wheee/wobble) reaches ~110-160 ms.
+   --  Without this spread most notes were 19-46 ms -- shorter than the gap to
+   --  the next event -- so they finished before the next started and the
+   --  polyphonic mixer never had anything to overlap.
    function Base_Duration_For_Motif (Motif : Motif_Type) return Integer is
    begin
       case Motif is
@@ -73,34 +85,39 @@ package body Beep.Core.Mapping is
             return 6200;
          when Pad =>
             return 9000;
+         --  Long sustained tier.
          when Wobble =>
-            return 180;
-         when Whirr =>
-            return 100;
+            return 200;
          when Wheee =>
-            return 130;
+            return 160;
          when Warble =>
-            return 130;
-         when Cluster =>
-            return 40;
-         when Stutter =>
-            return 70;
+            return 160;
+         when Whirr =>
+            return 140;
+         --  Mid body tier.
          when Run =>
-            return 52;
-         when Tick =>
-            return 24;
+            return 120;
+         when Stutter =>
+            return 120;
+         when Cluster =>
+            return 110;
+         when Bloop =>
+            return 110;
+         when Chirp =>
+            return 90;
+         when Bip =>
+            return 90;
+         --  Short accent tier (kept short for attack/contrast).
+         when Yip =>
+            return 48;
          when Tsk =>
             return 30;
          when Zap =>
             return 24;
-         when Yip =>
-            return 32;
-         when Chirp =>
-            return 34;
-         when Bloop =>
-            return 58;
+         when Tick =>
+            return 24;
          when others =>
-            return 42;
+            return 90;
       end case;
    end Base_Duration_For_Motif;
 
