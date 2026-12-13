@@ -24,6 +24,11 @@ package Beep.Audio.Mixer is
       Mid_Phase   : Float := 0.0;
       Mid_Blend   : Float := 0.0;  -- 0..1, fraction routed to mid
       Fore_Attn   : Float := 0.0;  -- foreground attenuation from mid blend
+      --  Background layers (drones, sustained sweeps) vs foreground accents.
+      --  Background voices are rendered quieter and with a much softer
+      --  (longer) attack/release so they sit smoothly underneath the
+      --  foreground notes instead of competing with them.
+      Is_Background : Boolean := False;
    end record;
 
    type Voice_Array is array (Positive range 1 .. Max_Voices) of Voice;

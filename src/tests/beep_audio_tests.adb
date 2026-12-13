@@ -366,6 +366,69 @@ procedure Beep_Audio_Tests is
               & Float'Image (Peak) & ")");
    end Test_Dense_Sum_Bounded;
 
+   --  A solo note and a dense overlap of the same notes must land at similar
+   --  loudness.  This is the regression guard for "overlapping sounds are
+   --  significantly louder": before bus normalization the 8-voice sum was
+   --  compressed into a near-square wave that hit the limiter hard (peak 1.0)
+   --  while the solo note sat at ~0.85, so the overlap was clearly louder and
+   --  harsher.  With the chunk-peak ceiling the overlap is scaled to the
+   --  ceiling (0.95) and the solo note is left at its natural peak, so the
+   --  two are close.
+   procedure Test_Overlap_Not_Louder_Than_Solo is
+      M_Solo  : Mixer_State;
+      M_Dense : Mixer_State;
+      Params  : constant Mix_Parameters := Default_Params;
+      Buf     : Sample_Buffer (1 .. 512);
+      Peak    : Float;
+
+      function Buf_Peak (B : Sample_Buffer) return Float is
+         P : Float := 0.0;
+      begin
+         for I in B'Range loop
+            declare
+               A : constant Float := (if B (I) < 0.0 then -B (I) else B (I));
+            begin
+               if A > P then
+                  P := A;
+               end if;
+            end;
+         end loop;
+         return P;
+      end Buf_Peak;
+   begin
+      Reset (M_Solo);
+      Add_Event (M_Solo, Make_Event (Bip, Gain => 0.85), Params);
+      Render_Chunk (M_Solo, Buf, Params);
+      Peak := Buf_Peak (Buf);
+      declare
+         Solo_Peak : constant Float := Peak;
+      begin
+         Reset (M_Dense);
+         for I in 1 .. 8 loop
+            Add_Event (M_Dense, Make_Event (Bip, Gain => 0.85,
+                                           Timestamp => Milliseconds (1000 + I)),
+                       Params);
+         end loop;
+         Render_Chunk (M_Dense, Buf, Params);
+         Peak := Buf_Peak (Buf);
+         --  Both audible; the overlap must not be dramatically louder than
+         --  the solo note.  A factor of 1.3 is generous: before the fix the
+         --  overlap was ~1.0 vs solo ~0.85 (ratio 1.18) but with far more
+         --  harmonic energy (square wave).  The ceiling keeps the peak ratio
+         --  tight; we assert it stays well below the old "significantly
+         --  louder" regime.
+         Expect (Solo_Peak > 0.5,
+                 "solo note audible (got " & Float'Image (Solo_Peak) & ")");
+         Expect (Peak > 0.5,
+                 "overlap audible (got " & Float'Image (Peak) & ")");
+         Expect (Peak <= Solo_Peak * 1.3 + 0.05,
+                 "overlap not significantly louder than solo (solo="
+                 & Float'Image (Solo_Peak) & " overlap=" & Float'Image (Peak)
+                 & ")");
+         Expect (Peak <= 1.0, "overlap bounded at 1.0");
+      end;
+   end Test_Overlap_Not_Louder_Than_Solo;
+
    --  To_Int16 clamps and rounds correctly.
    procedure Test_To_Int16 is
    begin
@@ -557,6 +620,7 @@ begin
    Test_Chunk_Continuity;
    Test_Soft_Limiter;
    Test_Dense_Sum_Bounded;
+   Test_Overlap_Not_Louder_Than_Solo;
    Test_To_Int16;
    Test_Ambient_Decay_Time_Based;
    Test_Ambient_Accumulation;

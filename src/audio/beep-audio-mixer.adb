@@ -25,14 +25,50 @@ package body Beep.Audio.Mixer is
       return Float (Exp (Log (Decay_Per_Call) / 2205.0));
    end Per_Sample_Decay;
 
-   --  Envelope: linear attack 0..8%, sustain, linear release 88%..100%.
-   --  Frame is the absolute sample index within the voice (0-based).
-   function Envelope (Frame : Natural; Total : Positive) return Float is
+   --  Amplitude envelope for one sample of a voice.
+   --
+   --  Foreground accents: a short linear triangle (fast attack, quick release)
+   --  so ticks and chirps stay punchy and clearly discrete.
+   --
+   --  Background layers (drones, sustained sweeps): smooth raised-cosine
+   --  ramps on fixed *time* windows (90 ms attack, 220 ms release) so they
+   --  fade in and out gently and sit underneath the foreground without any
+   --  audible click or edge, regardless of how long the voice lasts.
+   function Envelope (Frame : Natural; Total : Positive; Background : Boolean) return Float is
       N : constant Float := Float (Frame) / Float (Total);
+      --  Time-based smooth ramp for background voices.
+      procedure Background_Env (T_Ms, Total_Ms : Float; Result : out Float) is
+         Attack   : constant Float := 90.0;
+         Release  : constant Float := 220.0;
+         Pi       : constant Float := 3.14159265358979;
+      begin
+         if T_Ms <= 0.0 or else T_Ms >= Total_Ms then
+            Result := 0.0;
+         elsif T_Ms < Attack then
+            --  Raised cosine 0 -> 1.
+            Result := 0.5 - 0.5 * Ada.Numerics.Elementary_Functions.Cos (Pi * T_Ms / Attack);
+         elsif T_Ms > Total_Ms - Release then
+            --  Raised cosine 1 -> 0.
+            Result := 0.5 - 0.5 * Ada.Numerics.Elementary_Functions.Cos (Pi * (Total_Ms - T_Ms) / Release);
+         else
+            Result := 1.0;
+         end if;
+      end Background_Env;
    begin
       if Frame >= Total then
          return 0.0;
       end if;
+
+      if Background then
+         declare
+            Env_Out : Float;
+         begin
+            Background_Env (Float (Frame) / 44.1, Float (Total) / 44.1, Env_Out);
+            return Env_Out;
+         end;
+      end if;
+
+      --  Foreground: punchy linear triangle.
       if N < 0.08 then
          return N / 0.08;
       elsif N > 0.88 then
@@ -78,7 +114,13 @@ package body Beep.Audio.Mixer is
         Shared.Mid_Blend_For_Motif (Event.Motif, Event.Timestamp,
                                    Params.Mid_Min, Params.Mid_Max);
       Fore_Attn   : constant Float := 1.0 - Mid_Blend * Params.Fore_Attn;
-      Gain        : constant Float := Shared.Clamp01 (Event.Gain);
+      --  Background layers (drones, sustained sweeps) sit quietly under the
+      --  foreground accents.  A flat 0.45 keeps them audible but well below
+      --  a tick or chirp; the soft limiter then leaves them untouched.
+      Raw_Gain    : constant Float := Shared.Clamp01 (Event.Gain);
+      Gain        : constant Float :=
+        (if Shared.Is_Background_Motif (Event.Motif) then Raw_Gain * 0.45
+         else Raw_Gain);
       Slot        : Natural;
       Min_Seq     : Natural := Natural'Last;
    begin
@@ -108,6 +150,7 @@ package body Beep.Audio.Mixer is
       M.Voices (Slot).Mid_Phase := 0.0;
       M.Voices (Slot).Mid_Blend := Mid_Blend;
       M.Voices (Slot).Fore_Attn := Fore_Attn;
+      M.Voices (Slot).Is_Background := Shared.Is_Background_Motif (Event.Motif);
 
       --  Ambient drive for ambient motifs.
       --  drive = base drive + gain * foreground-attenuation weight, shaped
@@ -248,7 +291,8 @@ package body Beep.Audio.Mixer is
                   declare
                      Abs_Frame : constant Natural := M.Voices (V).Frame + I - 1;
                      Env  : constant Float :=
-                       Envelope (Abs_Frame, M.Voices (V).Total_Frames);
+                       Envelope (Abs_Frame, M.Voices (V).Total_Frames,
+                                M.Voices (V).Is_Background);
                      Fore : constant Float :=
                        Ada.Numerics.Elementary_Functions.Sin (M.Voices (V).Fore_Phase)
                        * M.Voices (V).Gain * Env * M.Voices (V).Fore_Attn;
@@ -279,6 +323,36 @@ package body Beep.Audio.Mixer is
             Output (I) := Sample;
          end;
       end loop;
+
+      --  7. Bus normalization: a solo note peaks around its own gain (~0.85),
+      --  below the ceiling, so it is left untouched.  When many voices overlap
+      --  the sum peaks high; scaling the chunk to the ceiling keeps an overlap
+      --  at the *same* loudness as a solo note instead of louder.  This is the
+      --  fix for "overlapping sounds are significantly louder".
+      declare
+         Peak      : Float := 0.0;
+         Ceiling   : constant Float := 0.95;
+      begin
+         for I in Output'Range loop
+            declare
+               A : constant Float := (if Output (I) < 0.0 then -Output (I) else Output (I));
+            begin
+               if A > Peak then
+                  Peak := A;
+               end if;
+            end;
+         end loop;
+
+         if Peak > Ceiling then
+            declare
+               Scale : constant Float := Ceiling / Peak;
+            begin
+               for I in Output'Range loop
+                  Output (I) := Output (I) * Scale;
+               end loop;
+            end;
+         end if;
+      end;
 
       --  4. Advance frame positions.
       --  5. Retire completed voices.

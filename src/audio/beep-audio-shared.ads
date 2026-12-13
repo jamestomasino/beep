@@ -17,6 +17,13 @@ package Beep.Audio.Shared is
    function Is_Ambient_Motif
      (Motif : Beep.Core.Types.Motif_Type) return Boolean;
 
+   --  True for the background layer: the sustained drones (Drone/Hum/Pad)
+   --  and the sustained sweeps (Wobble/Wheee/Warble/Whirr).  These should sit
+   --  quietly and smoothly underneath the foreground accents rather than
+   --  competing with them.
+   function Is_Background_Motif
+     (Motif : Beep.Core.Types.Motif_Type) return Boolean;
+
    function Mid_Blend_For_Motif
      (Motif     : Beep.Core.Types.Motif_Type;
       Timestamp : Beep.Core.Types.Milliseconds;
