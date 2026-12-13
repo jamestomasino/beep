@@ -288,6 +288,84 @@ procedure Beep_Audio_Tests is
       end;
    end Test_Chunk_Continuity;
 
+   --  Soft_Limit is linear below the knee, compresses above, bounded,
+   --  monotonic, continuous at the knee, and odd-symmetric.  This is the
+   --  direct unit test of the limiter that replaced the old hard clip.
+   procedure Test_Soft_Limiter is
+   begin
+      --  Linear passthrough below the knee (0.7).
+      Expect (Beep.Audio.Mixer.Soft_Limit (0.0) = 0.0, "soft limit zero");
+      Expect (abs (Beep.Audio.Mixer.Soft_Limit (0.5) - 0.5) < 1.0e-9,
+              "soft limit linear below knee");
+      Expect (abs (Beep.Audio.Mixer.Soft_Limit (-0.5) + 0.5) < 1.0e-9,
+              "soft limit linear below knee (negative)");
+
+      --  Continuous at the knee: exactly the knee value.
+      Expect (abs (Beep.Audio.Mixer.Soft_Limit (0.7) - 0.7) < 1.0e-9,
+              "soft limit continuous at the knee");
+
+      --  Above the knee: compressed below the raw sum, but above the knee.
+      --  This is the reliable discriminator against a hard clip: a hard clip
+      --  would leave Soft_Limit(1.0) at 1.0, but the soft limiter folds it
+      --  down to ~0.89 while keeping it audible.
+      declare
+         L1 : constant Float := Beep.Audio.Mixer.Soft_Limit (1.0);
+      begin
+         Expect (L1 > 0.7 and then L1 < 1.0,
+                 "soft limit compresses just above the knee (got "
+                 & Float'Image (L1) & ")");
+      end;
+
+      --  Bounded for any input (asymptotes to +/-1.0, so equality is allowed
+      --  for large inputs after Float rounding).
+      Expect (Beep.Audio.Mixer.Soft_Limit (10.0) <= 1.0,
+              "soft limit bounded at +1.0");
+      Expect (Beep.Audio.Mixer.Soft_Limit (-10.0) >= -1.0,
+              "soft limit bounded at -1.0");
+
+      --  Monotonic.
+      Expect (Beep.Audio.Mixer.Soft_Limit (1.5) > Beep.Audio.Mixer.Soft_Limit (1.0),
+              "soft limit monotonic");
+
+      --  Odd symmetry.
+      Expect (abs (Beep.Audio.Mixer.Soft_Limit (2.0)
+                   + Beep.Audio.Mixer.Soft_Limit (-2.0)) < 1.0e-9,
+              "soft limit is odd-symmetric");
+   end Test_Soft_Limiter;
+
+   --  A dense multi-voice sum must stay bounded and audible.  (The
+   --  compression behavior itself is tested directly on Soft_Limit above;
+   --  a render-level peak can round to exactly 1.0 when the sum is large,
+   --  so here we assert the robust properties: bounded at 1.0 and still
+   --  above the knee, i.e. the dense mix is folded down but not muted.)
+   procedure Test_Dense_Sum_Bounded is
+      M      : Mixer_State;
+      Params : constant Mix_Parameters := Default_Params;
+      Buf    : Sample_Buffer (1 .. 512);
+      Peak   : Float := 0.0;
+   begin
+      Reset (M);
+      for I in 1 .. Max_Voices loop
+         Add_Event (M, Make_Event (Bip, Gain => 1.0,
+                                   Timestamp => Milliseconds (1000 + I)),
+                    Params);
+      end loop;
+      Render_Chunk (M, Buf, Params);
+      for I in Buf'Range loop
+         declare
+            A : constant Float := (if Buf (I) < 0.0 then -Buf (I) else Buf (I));
+         begin
+            if A > Peak then
+               Peak := A;
+            end if;
+         end;
+      end loop;
+      Expect (Peak > 0.7, "dense sum still audible above the knee (got "
+              & Float'Image (Peak) & ")");
+      Expect (Peak <= 1.0, "dense sum bounded at 1.0 (got "
+              & Float'Image (Peak) & ")");
+   end Test_Dense_Sum_Bounded;
+
    --  To_Int16 clamps and rounds correctly.
    procedure Test_To_Int16 is
    begin
@@ -477,6 +555,8 @@ begin
    Test_Determinism;
    Test_Reset_Clears;
    Test_Chunk_Continuity;
+   Test_Soft_Limiter;
+   Test_Dense_Sum_Bounded;
    Test_To_Int16;
    Test_Ambient_Decay_Time_Based;
    Test_Ambient_Accumulation;

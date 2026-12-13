@@ -82,4 +82,11 @@ package Beep.Audio.Mixer is
    --  to decide whether to render a chunk (voices and ambient both decay and
    --  must keep advancing even on ticks with no new events).
    function Is_Busy (M : Mixer_State) return Boolean;
+
+   --  Soft-knee limiter applied to the final mix.  Near-linear below the
+   --  knee, then smoothly compresses, asymptoting to +/-1.0.  Replaces the
+   --  old hard clip, which turned a dense multi-voice sum into a harsh
+   --  square wave ("overmodulated").  Exposed here so it can be unit-tested
+   --  directly rather than only through a full render.
+   function Soft_Limit (S : Float) return Float;
 end Beep.Audio.Mixer;

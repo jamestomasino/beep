@@ -132,6 +132,37 @@ package body Beep.Audio.Mixer is
       end if;
    end Add_Event;
 
+   --  Soft-knee limiter applied to the final mix.
+   --
+   --  Exactly linear for |S| <= Knee, so the sparse single-voice case --
+   --  the one that already sounded right -- is untouched.  Above the knee
+   --  it compresses smoothly and asymptotes to +/-1.0, so a dense
+   --  multi-voice sum is folded down instead of hard-clipped into a square
+   --  wave (the "overmodulated" sound under the default multi-source run,
+   --  where cpu + system + net + x11 stack many voices at once).
+   --
+   --  The curve is C1-continuous at the knee: f(Knee) = Knee and
+   --  f'(Knee) = 1, so there is no audible discontinuity when a sample
+   --  crosses the threshold.  Below the knee the function is a pure
+   --  passthrough (a single comparison, no transcendental), so the common
+   --  sparse path is free; only dense samples pay for the Exp.
+   function Soft_Limit (S : Float) return Float is
+      Abs_S : constant Float := (if S < 0.0 then -S else S);
+      Knee  : constant Float := 0.7;
+   begin
+      if Abs_S <= Knee then
+         return S;
+      end if;
+      declare
+         Magnitude : constant Float :=
+           Knee + (1.0 - Knee) *
+             (1.0 - Ada.Numerics.Elementary_Functions.Exp
+               (-(Abs_S - Knee) / (1.0 - Knee)));
+      begin
+         return (if S < 0.0 then -Magnitude else Magnitude);
+      end;
+   end Soft_Limit;
+
    procedure Render_Chunk
      (M      : in out Mixer_State;
       Output : out Sample_Buffer;
@@ -223,12 +254,11 @@ package body Beep.Audio.Mixer is
                end if;
             end loop;
 
-            --  6. Clamp to [-1.0, 1.0].
-            if Sample > 1.0 then
-               Sample := 1.0;
-            elsif Sample < -1.0 then
-               Sample := -1.0;
-            end if;
+            --  6. Soft-limit the mix to [-1.0, 1.0].  Linear up to the
+            --  knee (0.7), then smooth compression, so a dense multi-voice
+            --  sum is folded down rather than hard-clipped into a square
+            --  wave.  See Soft_Limit.
+            Sample := Soft_Limit (Sample);
 
             Output (I) := Sample;
          end;
