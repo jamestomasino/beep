@@ -14,15 +14,37 @@ package body Beep.Audio.Shared is
       end if;
    end Clamp01;
 
+   function To_Int16 (Sample : Float) return Interfaces.Integer_16 is
+      S : constant Float :=
+        (if Sample < -1.0 then -1.0
+         else (if Sample > 1.0 then 1.0 else Sample));
+      Scaled : constant Float := S * 32_767.0;
+   begin
+      --  Integer(Float) on GNAT rounds to nearest (half away from zero),
+      --  so a plain conversion gives correct rounding without a nudge.
+      return Interfaces.Integer_16 (Integer (Scaled));
+   end To_Int16;
+
    function Effective_Duration_Ms (Event : Sound_Event) return Positive is
       D : Integer := Event.Duration_Ms;
    begin
-      if Event.Motif = Drone or else Event.Motif = Hum or else Event.Motif = Pad then
-         D := 95;
-      elsif D > 160 then
-         D := 160;
-      elsif D < 14 then
-         D := 14;
+      if Is_Background_Motif (Event.Motif) then
+         --  Background layers (drones, sustained sweeps) stay long:
+         --  400-800 ms so they genuinely sustain underneath the foreground.
+         if D < 400 then
+            D := 400;
+         elsif D > 800 then
+            D := 800;
+         end if;
+      else
+         --  Foreground accents: wider spread than the old 14-160 clamp so
+         --  the user hears real variety -- very short ticks vs. clearly
+         --  longer mid tones.
+         if D > 250 then
+            D := 250;
+         elsif D < 14 then
+            D := 14;
+         end if;
       end if;
       return Positive (D);
    end Effective_Duration_Ms;
@@ -54,6 +76,14 @@ package body Beep.Audio.Shared is
    begin
       return Motif = Drone or else Motif = Hum or else Motif = Pad;
    end Is_Ambient_Motif;
+
+   function Is_Background_Motif (Motif : Motif_Type) return Boolean is
+   begin
+      --  Sustained drones plus the sustained sweep family.
+      return Motif = Drone or else Motif = Hum or else Motif = Pad
+        or else Motif = Wobble or else Motif = Wheee
+        or else Motif = Warble or else Motif = Whirr;
+   end Is_Background_Motif;
 
    function Mid_Blend_For_Motif
      (Motif     : Motif_Type;
