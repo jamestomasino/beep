@@ -59,7 +59,21 @@ package body Beep.Audio.Mixer is
       --  44100 Hz reference for frame count
       Frames      : constant Positive := Positive (44_100 * Duration_Ms / 1000);
       Frequency   : constant Float := Shared.Motif_Frequency (Event.Motif);
-      Mid_Freq    : constant Float := Frequency * 0.62;
+      --  Reinforcing partial for the "mid" layer.
+      --
+      --  For most motifs a sub-octave partial (0.62x) adds warmth. But for the
+      --  low motifs (Drone 90 / Hum 120 / Wobble 150 Hz) that sub-octave
+      --  partial lands in the 55-95 Hz range, below the practical low-pass
+      --  edge (~120 Hz) of laptop / phone / monitor speakers, so it plays weak
+      --  or muddy instead of clean. For those, reinforce one octave ABOVE the
+      --  fundamental (2x) so the energy sits in the passband where the speaker
+      --  actually moves air.
+      --
+      --  Rule: use the sub-octave partial unless it would fall below 120 Hz,
+      --  in which case use the octave above.
+      Mid_Freq    : constant Float :=
+        (if Frequency * 0.62 < 120.0 then Frequency * 2.0
+         else Frequency * 0.62);
       Mid_Blend   : constant Float :=
         Shared.Mid_Blend_For_Motif (Event.Motif, Event.Timestamp,
                                    Params.Mid_Min, Params.Mid_Max);
@@ -104,13 +118,15 @@ package body Beep.Audio.Mixer is
          begin
             case Event.Motif is
                when Drone =>
-                  M.Ambient.Target_Freq := 82.0;
+                  --  82 Hz was below the passband of most laptop/phone
+                  --  speakers; lift the bed into the range where it is heard.
+                  M.Ambient.Target_Freq := 128.0;
                   Driven := Driven * 1.00;
                when Hum =>
-                  M.Ambient.Target_Freq := 112.0;
+                  M.Ambient.Target_Freq := 165.0;
                   Driven := Driven * 0.90;
                when Pad =>
-                  M.Ambient.Target_Freq := 174.0;
+                  M.Ambient.Target_Freq := 210.0;
                   Driven := Driven * 0.75;
                when others =>
                   null;

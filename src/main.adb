@@ -582,7 +582,12 @@ begin
          end if;
       end;
 
-      delay 0.04;
+      --  Master sampling clock. Every poll-based source (cpu/system/net) is
+      --  sampled at this cadence, so this is the global tempo lever: raising it
+      --  slows the whole instrument at once and lowers CPU. The per-note gates
+      --  (min-gap/cooldown) compress at high activity, but this clock does not,
+      --  so it keeps the pace down even under heavy multi-source load.
+      delay 0.08;
    end loop;
 
    Cleanup;
